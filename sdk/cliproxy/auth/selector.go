@@ -71,6 +71,12 @@ func weightedSelectorStateModel(ctx context.Context, availabilityModel string) s
 // rolling-window subscription caps (e.g. chat message limits).
 type FillFirstSelector struct{}
 
+// ResetFirstSelector selects the credential whose weekly quota window resets soonest,
+// so quota that would expire unused is spent first. Ties keep ID order.
+type ResetFirstSelector struct{}
+
+const weeklyResetSignal = "Anthropic-Ratelimit-Unified-7d-Reset"
+
 type blockReason int
 
 const (
@@ -818,6 +824,31 @@ func (s *FillFirstSelector) Pick(ctx context.Context, provider, model string, op
 	}
 	available = preferCodexWebsocketAuths(ctx, provider, available)
 	return available[0], nil
+}
+
+func (s *ResetFirstSelector) Pick(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, auths []*Auth) (*Auth, error) {
+	_ = opts
+	now := time.Now()
+	available, err := getSelectorAvailableAuths(ctx, auths, provider, model, now)
+	if err != nil {
+		return nil, err
+	}
+	best, bestReset := available[0], weeklyReset(available[0], now)
+	for _, candidate := range available[1:] {
+		if reset := weeklyReset(candidate, now); reset < bestReset {
+			best, bestReset = candidate, reset
+		}
+	}
+	return best, nil
+}
+
+// weeklyReset is the observed weekly reset in Unix seconds, or 0 when unknown or past so the credential is probed for fresh signals.
+func weeklyReset(auth *Auth, now time.Time) int64 {
+	reset, err := strconv.ParseInt(auth.Quota.Signals[weeklyResetSignal], 10, 64)
+	if err != nil || reset <= now.Unix() {
+		return 0
+	}
+	return reset
 }
 
 func isAuthBlockedForModel(auth *Auth, model string, now time.Time) (bool, blockReason, time.Time) {

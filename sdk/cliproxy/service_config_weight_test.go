@@ -75,3 +75,12 @@ func TestApplyManagerConfigStopsReplacedServiceAffinitySelector(t *testing.T) {
 		t.Fatal("expected replaced selector to be stopped during routing config apply")
 	}
 }
+
+func TestResetFirstRoutingSelector(t *testing.T) {
+	state := normalizedRoutingRuntimeState(&internalconfig.Config{
+		Routing: internalconfig.RoutingConfig{Strategy: "reset-first"},
+	})
+	if _, ok := newRoutingSelector(state).(*coreauth.ResetFirstSelector); !ok {
+		t.Fatalf("selector type = %T, want *auth.ResetFirstSelector", newRoutingSelector(state))
+	}
+}
